@@ -1,0 +1,17 @@
+{
+  "name": "bellguard",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:contracts": "cargo test --workspace",
+    "deploy:testnet": "bash scripts/deploy-testnet.sh",
+    "verify:testnet": "tsx scripts/verify-testnet.ts"
+  }
+}

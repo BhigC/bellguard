@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Rust / Soroban build outputs
+target/
+
+# Next.js / TypeScript build outputs
+.next/
+dist/
+*.tsbuildinfo
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+*.keystore.json
+
+# Tooling & OS artifacts
+.superpowers/
+.vercel/
+.DS_Store
