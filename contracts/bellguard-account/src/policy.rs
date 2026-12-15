@@ -57,7 +57,7 @@ pub fn enforce_agent_contexts(
             return Err(Error::TokenNotAllowed);
         }
 
-        let (to, amount) = extract_transfer_args(env, &inv.args)?;
+        let (to, amount) = extract_transfer_args(env, &self_addr, &inv.args)?;
 
         if !record.policy.allowed_recipients.is_empty()
             && !record.policy.allowed_recipients.contains(&to)
@@ -88,7 +88,11 @@ pub fn enforce_agent_contexts(
     Ok(())
 }
 
-fn extract_transfer_args(env: &Env, args: &Vec<Val>) -> Result<(Address, i128), Error> {
+fn extract_transfer_args(
+    env: &Env,
+    self_addr: &Address,
+    args: &Vec<Val>,
+) -> Result<(Address, i128), Error> {
     if args.len() != 3 {
         return Err(Error::InvalidTransferArgs);
     }
@@ -96,7 +100,10 @@ fn extract_transfer_args(env: &Env, args: &Vec<Val>) -> Result<(Address, i128), 
     let to_val = args.get(1).ok_or(Error::InvalidTransferArgs)?;
     let amount_val = args.get(2).ok_or(Error::InvalidTransferArgs)?;
 
-    let _from = Address::try_from_val(env, &from_val).map_err(|_| Error::InvalidTransferArgs)?;
+    let from = Address::try_from_val(env, &from_val).map_err(|_| Error::InvalidTransferArgs)?;
+    if from != *self_addr {
+        return Err(Error::InvalidTransferArgs);
+    }
     let to = Address::try_from_val(env, &to_val).map_err(|_| Error::InvalidTransferArgs)?;
     let amount = i128::try_from_val(env, &amount_val).map_err(|_| Error::InvalidTransferArgs)?;
 

@@ -1200,3 +1200,38 @@ fn test_get_pq_status_reports_ml_dsa_65_and_remaining_exposure() {
     assert_eq!(status_500.active_agent_count, 0);
     assert_eq!(status_500.max_classical_exposure, 0);
 }
+
+#[test]
+fn test_agent_transfer_from_other_address_rejected() {
+    let env = test_env();
+    env.ledger().set_timestamp(100);
+    env.mock_all_auths();
+
+    let (_, _, master_hash) = generate_master_keypair(&env, 26);
+    let account = env.register(BellGuardAccount, (master_hash,));
+    let client = BellGuardAccountClient::new(&env, &account);
+    let token = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    let other_from = Address::generate(&env);
+    let (agent_sk, agent_pk) = generate_agent_keypair(&env, 27);
+
+    client.add_agent(&agent_pk, &default_policy(&env, &token, &merchant));
+
+    let payload = BytesN::from_array(&env, &[21u8; 32]);
+    let sig = sign_agent(&env, &agent_sk, &payload);
+    let foreign_from_ctx = vec![
+        &env,
+        transfer_context(&env, &token, &other_from, &merchant, 100),
+    ];
+
+    assert_eq!(
+        env.try_invoke_contract_check_auth::<Error>(
+            &account,
+            &payload,
+            sig.into_val(&env),
+            &foreign_from_ctx,
+        ),
+        Err(Ok(Error::InvalidTransferArgs))
+    );
+    assert_eq!(client.get_agent(&agent_pk).unwrap().spent_in_window, 0);
+}
