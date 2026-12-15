@@ -9,6 +9,28 @@ import {
   pollTransaction,
 } from "../index.js";
 
+function makeDiagnosticErrorEvent(
+  error: xdr.ScError,
+  inTopics = true,
+): xdr.DiagnosticEvent {
+  return new xdr.DiagnosticEvent({
+    inSuccessfulContractCall: false,
+    event: new xdr.ContractEvent({
+      ext: xdr.ExtensionPoint.v0(),
+      contractId: null,
+      type: xdr.ContractEventType.diagnostic,
+      body: xdr.ContractEventBody.v0(
+        new xdr.ContractEventV0({
+          topics: inTopics
+            ? [xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(error)]
+            : [xdr.ScVal.scvSymbol("error")],
+          data: inTopics ? xdr.ScVal.scvVoid() : xdr.ScVal.scvError(error),
+        }),
+      ),
+    }),
+  });
+}
+
 describe("RPC Poller & Contract Error Decoder", () => {
   it("retries NOT_FOUND responses until SUCCESS", async () => {
     const getTransaction = vi
@@ -149,6 +171,66 @@ describe("RPC Poller & Contract Error Decoder", () => {
         code: 11,
         name: "PerTxLimitExceeded",
       },
+    });
+  });
+
+  it("extracts ScError from real xdr.DiagnosticEvent topics and data", async () => {
+    const authInvalidDiag = makeDiagnosticErrorEvent(
+      xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction),
+      true,
+    );
+    const contract11Diag = makeDiagnosticErrorEvent(xdr.ScError.sceContract(11), true);
+    const budgetDiag = makeDiagnosticErrorEvent(
+      xdr.ScError.sceBudget(xdr.ScErrorCode.scecExceededLimit),
+      false,
+    );
+
+    const getTransaction = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: rpc.Api.GetTransactionStatus.FAILED,
+        diagnosticEventsXdr: [authInvalidDiag, contract11Diag],
+      })
+      .mockResolvedValueOnce({
+        status: rpc.Api.GetTransactionStatus.FAILED,
+        diagnosticEventsXdr: [authInvalidDiag],
+      })
+      .mockResolvedValueOnce({
+        status: rpc.Api.GetTransactionStatus.FAILED,
+        diagnosticEventsXdr: [budgetDiag],
+      });
+
+    const mockServer = { getTransaction } as unknown as rpc.Server;
+
+    await expect(
+      pollTransaction(mockServer, "diag_contract_11", { timeoutMs: 100 }),
+    ).rejects.toMatchObject({
+      name: "BellGuardRpcError",
+      decoded: {
+        code: 11,
+        name: "PerTxLimitExceeded",
+      },
+    });
+
+    await expect(
+      pollTransaction(mockServer, "diag_auth_invalid", { timeoutMs: 100 }),
+    ).rejects.toMatchObject({
+      name: "BellGuardRpcError",
+      decoded: {
+        code: null,
+        name: "InvalidAction",
+      },
+    });
+
+    await expect(
+      pollTransaction(mockServer, "diag_budget_limit", { timeoutMs: 100 }),
+    ).rejects.toMatchObject({
+      name: "BellGuardRpcError",
+      decoded: {
+        code: null,
+        name: "BudgetExceededLimit",
+      },
+      rawError: "Error(Budget, ExceededLimit)",
     });
   });
 });

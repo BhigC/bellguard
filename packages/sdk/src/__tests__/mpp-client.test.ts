@@ -1,4 +1,4 @@
-import { ChargeMethods, STELLAR_TESTNET, toBaseUnits } from "@stellar/mpp";
+import { ChargeMethods, STELLAR_PUBNET, STELLAR_TESTNET, toBaseUnits } from "@stellar/mpp";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { Challenge, Credential, Receipt } from "mppx";
 import { describe, expect, it, vi } from "vitest";
@@ -148,5 +148,115 @@ describe("@stellar/mpp BellGuard Client", () => {
       name: "PerTxLimitExceeded",
       summary: decodeContractError(rawError).summary,
     });
+  });
+
+  it("rejects non-Stellar Payment challenges without settling", async () => {
+    const agentKeypair = Keypair.random();
+    const client = new BellGuardClient({ accountId });
+    const transferSpy = vi.spyOn(client, "agentTransfer");
+
+    const tempoChallenge = Challenge.from({
+      id: "ch_tempo_only",
+      realm: "tempo.example",
+      method: "tempo",
+      intent: "charge",
+      request: {
+        amount: "1000000",
+        currency: "0x0000000000000000000000000000000000000001",
+        recipient: "0x0000000000000000000000000000000000000002",
+      },
+    });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      new Response(null, {
+        status: 402,
+        headers: {
+          "WWW-Authenticate": Challenge.serialize(tempoChallenge),
+        },
+      }),
+    );
+
+    const result = await fetchWithMppBellGuard("https://bellguard.local/api/mpp/market-brief", {
+      client,
+      agentKeypair,
+      feePayerSecret,
+      fetch: fetchMock,
+    });
+
+    expect(transferSpy).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe(402);
+    expect(result.error?.name).toBe("InvalidMppChallenge");
+  });
+
+  it("rejects challenges whose methodDetails.network mismatches client.networkPassphrase", async () => {
+    const agentKeypair = Keypair.random();
+    const client = new BellGuardClient({ accountId });
+    const transferSpy = vi.spyOn(client, "agentTransfer");
+
+    const pubnetChallenge = Challenge.fromMethod(ChargeMethods.charge, {
+      id: "ch_pubnet_mismatch",
+      realm: "bellguard.pubnet",
+      request: {
+        amount: toBaseUnits("0.5", 7),
+        currency: TESTNET_BUSD_ID,
+        recipient: merchant,
+        methodDetails: {
+          network: STELLAR_PUBNET,
+        },
+      },
+    });
+
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      new Response(null, {
+        status: 402,
+        headers: {
+          "WWW-Authenticate": Challenge.serialize(pubnetChallenge),
+        },
+      }),
+    );
+
+    const result = await fetchWithMppBellGuard("https://bellguard.local/api/mpp/market-brief", {
+      client,
+      agentKeypair,
+      feePayerSecret,
+      fetch: fetchMock,
+    });
+
+    expect(transferSpy).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe(402);
+    expect(result.error?.name).toBe("MppNetworkMismatch");
+  });
+
+  it("calls globalThis.fetch with globalThis receiver when opts.fetch is omitted", async () => {
+    const agentKeypair = Keypair.random();
+    const client = new BellGuardClient({ accountId });
+    const originalFetch = globalThis.fetch;
+
+    const receiverCheckingFetch = vi.fn(function (this: unknown) {
+      if (this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+
+    globalThis.fetch = receiverCheckingFetch as unknown as typeof globalThis.fetch;
+    try {
+      const result = await fetchWithMppBellGuard("https://bellguard.local/api/health", {
+        client,
+        agentKeypair,
+        feePayerSecret,
+      });
+      expect(result).toEqual({ status: 200, data: { ok: true } });
+      expect(receiverCheckingFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

@@ -78,28 +78,43 @@ export function decodeContractError(rawError: string): DecodedError {
   };
 }
 
+function formatScError(error: xdr.ScError): string {
+  if (error.type === "sceContract") {
+    return `Error(Contract, #${error.contractCode})`;
+  }
+  const domain = error.type.replace(/^sce/, "");
+  const code = error.value.name.replace(/^scec/, "");
+  return `Error(${domain}, ${code})`;
+}
+
 function extractErrorFromDiagnosticEvents(events?: xdr.DiagnosticEvent[]): string | null {
   if (!events?.length) {
     return null;
   }
+  let fallbackError: string | null = null;
   for (const diag of events) {
     try {
       const ev = diag.event;
       if (ev.body.type !== "v0") {
         continue;
       }
-      const data = ev.body.v0.data;
-      if (data.type === "scvError") {
-        if (data.error.type === "sceContract") {
-          return `Error(Contract, #${data.error.contractCode})`;
+      const { topics, data } = ev.body.v0;
+      const candidates = [...topics, data];
+      for (const candidate of candidates) {
+        if (candidate.type !== "scvError") {
+          continue;
         }
-        return `Error(${data.error.type}, ${String(data.error.value)})`;
+        const formatted = formatScError(candidate.error);
+        if (candidate.error.type === "sceContract") {
+          return formatted;
+        }
+        fallbackError ??= formatted;
       }
     } catch {
       // Ignore malformed/mocked diagnostic entries and fall back to string extraction.
     }
   }
-  return null;
+  return fallbackError;
 }
 
 function extractFailedTransactionError(res: rpc.Api.GetFailedTransactionResponse): string {

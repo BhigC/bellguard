@@ -1,4 +1,4 @@
-import { ChargeMethods, STELLAR_TESTNET } from "@stellar/mpp";
+import { ChargeMethods, NETWORK_PASSPHRASE, STELLAR_TESTNET } from "@stellar/mpp";
 import type { Keypair } from "@stellar/stellar-sdk";
 import { Challenge, Credential } from "mppx";
 import type { BellGuardClient } from "./client.js";
@@ -41,18 +41,21 @@ async function parseResponseBody(res: Response): Promise<unknown> {
 }
 
 function selectStellarChargeChallenge(res: Response): Challenge.Challenge {
+  let challenges: Challenge.Challenge[];
   try {
-    const challenges = Challenge.fromResponseList(res);
-    const stellarCharge = challenges.find(
-      (item) => item.method === "stellar" && item.intent === "charge",
-    );
-    if (stellarCharge) {
-      return stellarCharge;
-    }
+    challenges = Challenge.fromResponseList(res);
   } catch {
-    // Fall back to single-header parser below so its concrete error surfaces.
+    challenges = [Challenge.fromResponse(res)];
   }
-  return Challenge.fromResponse(res);
+  const stellarCharge = challenges.find(
+    (item) => item.method === "stellar" && item.intent === "charge",
+  );
+  if (!stellarCharge) {
+    throw new Error(
+      'No Stellar charge challenge found in WWW-Authenticate header (expected method="stellar", intent="charge").',
+    );
+  }
+  return stellarCharge;
 }
 
 /**
@@ -67,7 +70,8 @@ export async function fetchWithMppBellGuard(
   url: string,
   opts: FetchWithMppBellGuardOptions,
 ): Promise<MppBellGuardResult> {
-  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const fetchFn: typeof globalThis.fetch =
+    opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const initialRes = await fetchFn(url, opts.init);
 
   if (initialRes.status !== 402) {
@@ -116,6 +120,25 @@ export async function fetchWithMppBellGuard(
     }
   }
 
+  const networkFromPassphrase =
+    Object.entries(NETWORK_PASSPHRASE).find(
+      ([, passphrase]) => passphrase === opts.client.networkPassphrase,
+    )?.[0] ?? STELLAR_TESTNET;
+  const challengeNetwork = parsedRequest.methodDetails?.network;
+  if (challengeNetwork !== undefined) {
+    const expectedPassphrase = (NETWORK_PASSPHRASE as Record<string, string>)[challengeNetwork];
+    if (!expectedPassphrase || expectedPassphrase !== opts.client.networkPassphrase) {
+      return {
+        status: 402,
+        error: {
+          code: null,
+          name: "MppNetworkMismatch",
+          summary: `Challenge network "${challengeNetwork}" does not match client network "${opts.client.networkPassphrase}".`,
+        },
+      };
+    }
+  }
+
   let txHash: string;
   try {
     const settled = await opts.client.agentTransfer({
@@ -137,7 +160,7 @@ export async function fetchWithMppBellGuard(
     };
   }
 
-  const network = parsedRequest.methodDetails?.network ?? STELLAR_TESTNET;
+  const network = challengeNetwork ?? networkFromPassphrase;
   const payerAddress = opts.client.accountId ?? opts.agentKeypair.publicKey();
   const credentialTypes = parsedRequest.methodDetails?.credentialTypes;
   const useLegacyHashOnly =
