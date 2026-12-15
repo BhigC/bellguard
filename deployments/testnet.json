@@ -1,0 +1,60 @@
+{
+  "network": "testnet",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "protocolVersion": 30,
+  "deployedAt": "2026-12-15T22:40:10Z",
+  "deployerAddress": "GBRIJP6PRBK6NNWLGUOSLDHVKP6NDDBSX7CBOLYYJKIMO2BJFRR4QQ4P",
+  "accountWasmHash": "88fc54486ccad24d1a11416857b5afeacdd9d3b64bda6ede9a01d5a639e0a250",
+  "factoryId": "CBLXOFFR7VLJ5NMVSKWZBEQ7ZGRAKLMJ2TMTJM66224U5PWNAMSIJ62N",
+  "busdId": "CCH2JSJRNKXYG6OO2FULC5KEMF2PUBMRY5ICCL4IU7ZTG6CYGK7DRBNF",
+  "busdMetadata": {
+    "name": "BellGuard USD",
+    "symbol": "bUSD",
+    "decimals": 7
+  },
+  "smokeAccountId": "CD7NUIG4J66G4SFTX435PKSWUUMI64P3PWWTDB2P5ZD2W6BTZSLKVDN7",
+  "freezeTxHash": "195bcfc30ac29a628d55c4adaf4ae779dad2c85e82dce94cd0876c6835c4b737",
+  "unfreezeTxHash": "1eec706f7a82eb2707c8094a65a6959d7aae22c5b61519e7748ba61796d8228a",
+  "smoke": {
+    "verifiedAt": "2026-12-15T22:43:20.689Z",
+    "smokeAccountId": "CD7NUIG4J66G4SFTX435PKSWUUMI64P3PWWTDB2P5ZD2W6BTZSLKVDN7",
+    "deployTxHash": "c77138cf592dd10171e7e7773465b6bc07dcbc7c50f10c67d8d526bb035c3b51",
+    "masterPkHashHex": "31531543e4bc7a509e31e18e0172bdae9d5a5efd2368794bcb8bf3254a6da59a",
+    "mlDsaContext": "bellguard:v1:ml-dsa-65",
+    "publicKeyBytes": 1952,
+    "signatureBytes": 3309,
+    "rawCryptoBytes": 5261,
+    "signedAuthEntryBytes": 5420,
+    "contextMismatchRejected": true,
+    "contextMismatchError": "HostError: Error(Auth, InvalidAction)",
+    "freezeTxHash": "195bcfc30ac29a628d55c4adaf4ae779dad2c85e82dce94cd0876c6835c4b737",
+    "freezeLedger": 6270188,
+    "freezeResources": {
+      "cpuInstructions": 4092383,
+      "diskReadBytes": 0,
+      "writeBytes": 332,
+      "resourceFeeStroops": 24070,
+      "minResourceFeeStroops": 24070,
+      "txEnvelopeBytes": 5748
+    },
+    "unfreezeTxHash": "1eec706f7a82eb2707c8094a65a6959d7aae22c5b61519e7748ba61796d8228a",
+    "unfreezeLedger": 6270189,
+    "unfreezeResources": {
+      "cpuInstructions": 4092153,
+      "diskReadBytes": 0,
+      "writeBytes": 332,
+      "resourceFeeStroops": 24070,
+      "minResourceFeeStroops": 24070,
+      "txEnvelopeBytes": 5748
+    },
+    "finalPqStatus": {
+      "scheme": "ML_DSA_65",
+      "masterPkHashHex": "31531543e4bc7a509e31e18e0172bdae9d5a5efd2368794bcb8bf3254a6da59a",
+      "classicalAdmin": false,
+      "frozen": false,
+      "activeAgentCount": 0,
+      "maxClassicalExposure": "0"
+    }
+  }
+}
