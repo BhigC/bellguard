@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["contracts/bellguard-account"]
+members = [
+    "contracts/bellguard-account",
+    "contracts/bellguard-factory",
+    "contracts/bellguard-usd",
+]
 
 [workspace.dependencies]
 soroban-sdk = "30.0.0"

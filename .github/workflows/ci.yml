@@ -15,6 +15,8 @@ jobs:
         with:
           targets: wasm32v1-none
       - uses: Swatinem/rust-cache@v2
+      - name: Build bellguard-account WASM
+        run: cargo build -p bellguard-account --target wasm32v1-none --release
       - name: Run contract tests
         run: cargo test --workspace
 
