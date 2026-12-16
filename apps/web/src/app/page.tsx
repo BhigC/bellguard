@@ -66,6 +66,7 @@ export default function HomePage() {
 
   const agentsRef = useRef<ManagedAgent[]>([]);
   agentsRef.current = agents;
+  const activeAccountIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -103,8 +104,8 @@ export default function HomePage() {
 
   const refreshOnChainState = useCallback(
     async (explicitAccountId?: string) => {
-      const targetAccountId = explicitAccountId ?? vault?.accountId;
-      if (!targetAccountId) return;
+      const targetAccountId = explicitAccountId ?? activeAccountIdRef.current;
+      if (!targetAccountId || activeAccountIdRef.current !== targetAccountId) return;
 
       setPolling(true);
       setPollError(null);
@@ -114,6 +115,7 @@ export default function HomePage() {
           client.getPqStatus(targetAccountId),
           client.getBusdBalance(targetAccountId),
         ]);
+        if (activeAccountIdRef.current !== targetAccountId) return;
         setPqStatus(status);
         setBusdBalance(balance);
 
@@ -129,6 +131,7 @@ export default function HomePage() {
               }
             }),
           );
+          if (activeAccountIdRef.current !== targetAccountId) return;
           setAgents((prev) =>
             prev.map((agent) => {
               const match = updatedRecords.find((item) => item.publicKey === agent.publicKey);
@@ -144,16 +147,19 @@ export default function HomePage() {
           );
         }
       } catch (err) {
+        if (activeAccountIdRef.current !== targetAccountId) return;
         setPollError(
           err instanceof Error
             ? `RPC poll failed: ${err.message}`
             : "Could not refresh on-chain status.",
         );
       } finally {
-        setPolling(false);
+        if (activeAccountIdRef.current === targetAccountId) {
+          setPolling(false);
+        }
       }
     },
-    [makeClient, vault?.accountId],
+    [makeClient],
   );
 
   useEffect(() => {
@@ -202,19 +208,35 @@ export default function HomePage() {
       }
 
       // Step 2: Sign Soroban authorization entry locally in browser with FIPS 204 ML-DSA-65
-      const signedAuthEntriesXdr = prepJson.authEntriesXdr.map((entryB64) => {
+      let signedCount = 0;
+      const signedAuthEntriesXdr = prepJson.authEntriesXdr.map((entryB64, idx) => {
         const entry = xdr.SorobanAuthorizationEntry.fromXdr(entryB64, "base64");
-        if (inspectAuthEntry(entry).address === vault.accountId) {
-          const signed = signAuthEntryAsMaster(
-            entry,
-            networkPassphrase,
-            prepJson.validUntilLedger!,
-            vault.masterKeys,
+        if (entry.credentials.type === "sorobanCredentialsSourceAccount") {
+          throw new Error(
+            `Refusing to sign unexpected source-account authorization entry at index ${idx}.`,
           );
-          return signed.toXdr("base64");
         }
-        return entryB64;
+        const info = inspectAuthEntry(entry);
+        if (
+          info.address !== vault.accountId ||
+          info.signers.some((signer) => signer.address !== vault.accountId)
+        ) {
+          throw new Error(
+            `Refusing to sign authorization entry for unexpected address ${info.address ?? "unknown"}.`,
+          );
+        }
+        signedCount += 1;
+        const signed = signAuthEntryAsMaster(
+          entry,
+          networkPassphrase,
+          prepJson.validUntilLedger!,
+          vault.masterKeys,
+        );
+        return signed.toXdr("base64");
       });
+      if (signedCount === 0) {
+        throw new Error(`No authorization entry found for vault ${vault.accountId}.`);
+      }
 
       // Step 3: Submit signed authorization through the Testnet gas sponsor
       const submitRes = await fetch("/api/relayer", {
@@ -257,7 +279,9 @@ export default function HomePage() {
       }
 
       const nextStatus = hydratePqStatus(submitJson.pqStatus);
-      setPqStatus(nextStatus);
+      if (activeAccountIdRef.current === vault.accountId) {
+        setPqStatus(nextStatus);
+      }
 
       const actionTitleMap: Record<MasterSignMethod, string> = {
         add_agent: "Authorize Delegated Agent (ML-DSA-65)",
@@ -431,19 +455,28 @@ export default function HomePage() {
               vault={vault}
               busdBalance={busdBalance}
               onVaultReady={(session) => {
-                if (vault?.accountId !== session.accountId) {
+                const previousAccountId = activeAccountIdRef.current;
+                activeAccountIdRef.current = session.accountId;
+                if (previousAccountId !== session.accountId) {
+                  agentsRef.current = [];
+                  setPqStatus(null);
+                  setBusdBalance(null);
                   setAgents([]);
                   setSelectedAgentKey(null);
+                  setPollError(null);
                 }
                 setVault(session);
               }}
               onVaultReset={() => {
+                activeAccountIdRef.current = null;
+                agentsRef.current = [];
                 setVault(null);
                 setPqStatus(null);
                 setBusdBalance(null);
                 setAgents([]);
                 setSelectedAgentKey(null);
                 setPollError(null);
+                setPolling(false);
               }}
               onBackupDownloaded={() => {
                 setVault((prev) => (prev ? { ...prev, keystoreDownloaded: true } : prev));

@@ -80,7 +80,7 @@ Additional live Protocol 30 ML-DSA-65 resource measurements on `CD7NUIG4J66G4SFT
 
 ## One-Command Local Quickstart
 
-Requirements: Node `>= 22` and `pnpm >= 9` (Rust with `wasm32v1-none` is only required if compiling or testing Soroban contracts).
+Requirements: Node `>= 22` and `pnpm >= 9` (Rust with `wasm32v1-none` and `stellar-cli >= 30.0.0` are only required if compiling or testing Soroban contracts).
 
 ### Run the Web Workbench (No Wallet Extension or API Key Needed)
 
@@ -88,7 +88,7 @@ Requirements: Node `>= 22` and `pnpm >= 9` (Rust with `wasm32v1-none` is only re
 pnpm install && pnpm dev
 ```
 
-Open `http://localhost:3000`. In under 60 seconds, click **Create BellGuard Vault** to generate an ML-DSA-65 keypair in the browser, auto-fund a Testnet relayer via Friendbot, deploy an isolated BellGuard smart account, mint `100 bUSD`, authorize an Ed25519 agent preset, and execute all 4 live Testnet attack scenarios (including live `@stellar/mpp` HTTP 402 payment settlement on `/api/mpp/market-brief`).
+Open `http://localhost:3000`. In under 60 seconds, click **Launch Quantum Vault** to generate an ML-DSA-65 keypair in the browser, auto-fund a Testnet relayer via Friendbot, deploy an isolated BellGuard smart account, mint `100 bUSD`, authorize an Ed25519 agent preset, and execute all 4 live Testnet attack scenarios (including live `@stellar/mpp` HTTP 402 payment settlement on `/api/mpp/market-brief`).
 
 ### Reproduce the Live Testnet Proof from CLI
 
@@ -101,6 +101,7 @@ This command generates fresh ML-DSA-65 and Ed25519 keys in memory, funds an ephe
 ### Run All Tests and Checks
 
 ```bash
+stellar contract build --package bellguard-account
 cargo test --workspace
 pnpm typecheck
 pnpm test

@@ -10,7 +10,7 @@ BellGuard is a Stellar Protocol 30 ("Bell") Soroban smart account owned by a FIP
 
 - Node: `>= 22`
 - Package manager: `pnpm >= 9`
-- Rust toolchain: stable with `wasm32v1-none` target (`rustup target add wasm32v1-none`)
+- Rust toolchain: stable with `wasm32v1-none` target (`rustup target add wasm32v1-none`) and `stellar-cli >= 30.0.0`
 - Soroban SDK: `soroban-sdk = "30.0.0"`
 - Stellar JS SDK: `@stellar/stellar-sdk = "17.4.0"`, `@stellar/mpp`, `mppx`, `@noble/post-quantum`
 
@@ -29,7 +29,7 @@ Run commands from the repository root:
 pnpm install
 
 # 2. Build the BellGuard smart account WASM and run all Rust contract unit tests
-cargo build -p bellguard-account --target wasm32v1-none --release
+stellar contract build --package bellguard-account
 cargo test --workspace
 
 # 3. Typecheck all TypeScript packages (SDK + Next.js web app)
@@ -48,7 +48,7 @@ pnpm verify:testnet
 pnpm dev
 
 # 8. Secret hygiene scan (must print NO_SECRETS_FOUND)
-git grep -E "(S[A-Z2-7]{55}|AIza|sk-[a-zA-Z0-9]{20,})" || echo "NO_SECRETS_FOUND"
+git grep -E "(S[A-Z2-7]{55}|AIza[0-9A-Za-z_-]{35}|sk-[a-zA-Z0-9]{20,})" || echo "NO_SECRETS_FOUND"
 ```
 
 ## Expected Behavior of `pnpm verify:testnet`

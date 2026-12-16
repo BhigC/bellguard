@@ -316,4 +316,90 @@ describe("RPC Poller & Contract Error Decoder", () => {
       },
     });
   });
+
+  it("rejects sorobanCredentialsSourceAccount, foreign-address, and empty recorded auth in BellGuardClient", async () => {
+    const accountId = StrKey.encodeContract(new Uint8Array(32).fill(12));
+    const foreignAccountId = StrKey.encodeContract(new Uint8Array(32).fill(13));
+    const feePayer = Keypair.random();
+    const agentKeypair = Keypair.random();
+    const merchant = Keypair.random().publicKey();
+
+    const makeTransferInvocation = () =>
+      new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(TESTNET_BUSD_ID).toScAddress(),
+            functionName: "transfer",
+            args: [],
+          }),
+        ),
+        subInvocations: [],
+      });
+
+    const sourceAccountEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: makeTransferInvocation(),
+    });
+
+    const foreignAddressEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(foreignAccountId).toScAddress(),
+          nonce: 3n,
+          signatureExpirationLedger: 0,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: makeTransferInvocation(),
+    });
+
+    const cases: Array<{ label: string; auth: xdr.SorobanAuthorizationEntry[]; match: RegExp }> = [
+      {
+        label: "sorobanCredentialsSourceAccount",
+        auth: [sourceAccountEntry],
+        match: /sorobanCredentialsSourceAccount/i,
+      },
+      {
+        label: "foreign address",
+        auth: [foreignAddressEntry],
+        match: /unexpected address/i,
+      },
+      {
+        label: "empty auth",
+        auth: [],
+        match: /no authorization entries/i,
+      },
+    ];
+
+    for (const tc of cases) {
+      const client = new BellGuardClient({ accountId });
+      const mockServer = client.server as unknown as {
+        getAccount: ReturnType<typeof vi.fn>;
+        simulateTransaction: ReturnType<typeof vi.fn>;
+        sendTransaction: ReturnType<typeof vi.fn>;
+      };
+      mockServer.getAccount = vi
+        .fn()
+        .mockResolvedValue(new Account(feePayer.publicKey(), "100"));
+      mockServer.simulateTransaction = vi.fn().mockResolvedValueOnce({
+        id: "sim-record",
+        latestLedger: 6_270_000,
+        result: { auth: tc.auth },
+      });
+      mockServer.sendTransaction = vi.fn();
+
+      await expect(
+        client.agentTransfer({
+          to: merchant,
+          amount: 5_000_000n,
+          agentKeypair,
+          feePayerSecret: feePayer.secret(),
+        }),
+        tc.label,
+      ).rejects.toThrow(tc.match);
+
+      expect(mockServer.simulateTransaction, tc.label).toHaveBeenCalledTimes(1);
+      expect(mockServer.sendTransaction, tc.label).not.toHaveBeenCalled();
+    }
+  });
 });

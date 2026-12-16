@@ -252,17 +252,36 @@ async function runSelfEscalationScenario(opts: {
 
     const validUntilLedger = simRecord.latestLedger + 100;
     const recordedAuth = simRecord.result?.auth ?? [];
-    const signedAuth = recordedAuth.map((entry) => {
-      if (inspectAuthEntry(entry).address === opts.accountId) {
-        return signAuthEntryAsAgent(
-          entry,
-          opts.client.networkPassphrase,
-          validUntilLedger,
-          opts.agentKeypair,
+    let signedCount = 0;
+    const signedAuth = recordedAuth.map((entry, idx) => {
+      if (entry.credentials.type === "sorobanCredentialsSourceAccount") {
+        throw new Error(
+          `add_agent() simulation recorded unexpected sorobanCredentialsSourceAccount authorization entry at index ${idx}.`,
         );
       }
-      return entry;
+      const info = inspectAuthEntry(entry);
+      if (
+        info.address !== opts.accountId ||
+        info.signers.some((signer) => signer.address !== opts.accountId)
+      ) {
+        throw new Error(
+          `add_agent() simulation recorded authorization entry at index ${idx} for unexpected address ${info.address ?? "unknown"} (expected ${opts.accountId}).`,
+        );
+      }
+      signedCount += 1;
+      return signAuthEntryAsAgent(
+        entry,
+        opts.client.networkPassphrase,
+        validUntilLedger,
+        opts.agentKeypair,
+      );
     });
+
+    if (signedCount === 0) {
+      throw new Error(
+        `add_agent() simulation recorded no authorization entries for BellGuard account ${opts.accountId}.`,
+      );
+    }
 
     const invokeOp = recordTx.operations[0];
     if (!invokeOp || invokeOp.type !== "invokeHostFunction") {

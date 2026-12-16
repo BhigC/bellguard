@@ -149,8 +149,8 @@ export function VaultSetupBanner({
         faucetTxHash: null,
         keystoreDownloaded: false,
       };
-      onVaultReady(baseSession);
 
+      let faucetTxHash: string | null = null;
       setLaunchStep("3/3 Minting 100 bUSD from Testnet faucet...");
       try {
         const mintRes = await fetch("/api/relayer", {
@@ -176,13 +176,14 @@ export function VaultSetupBanner({
           );
         }
 
+        faucetTxHash = mintJson.txHash ?? null;
         onReceipt({
           id: `mint_${Date.now()}`,
           timestamp: new Date().toISOString(),
           category: "vault",
           title: "Faucet Mint 100.00 bUSD",
           allowed: true,
-          txHash: mintJson.txHash ?? null,
+          txHash: faucetTxHash,
           explorerUrl: mintJson.explorerUrl ?? null,
           errorCode: null,
           errorName: null,
@@ -193,10 +194,6 @@ export function VaultSetupBanner({
           },
         });
 
-        onVaultReady({
-          ...baseSession,
-          faucetTxHash: mintJson.txHash ?? null,
-        });
         setStatusMsg(
           "Vault deployed and funded with 100.00 bUSD. Download your encrypted backup below.",
         );
@@ -207,6 +204,11 @@ export function VaultSetupBanner({
             : "Vault deployed, but initial faucet mint failed. Click Mint +100 bUSD to retry.",
         );
       }
+
+      onVaultReady({
+        ...baseSession,
+        faucetTxHash,
+      });
 
       await onRefreshState(deployJson.accountId);
     } catch (err) {

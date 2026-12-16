@@ -175,7 +175,26 @@ export function getRelayerStatus(): RelayerStatusResponse {
   };
 }
 
-async function fundViaFriendbot(server: rpc.Server, address: string): Promise<void> {
+const DEFAULT_FUND_POLL_ATTEMPTS = 8;
+const DEFAULT_FUND_POLL_DELAY_MS = 1_200;
+
+export interface EnsureRelayerFundedOptions {
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  createServer?: (rpcUrl: string) => Pick<rpc.Server, "getAccount" | "requestAirdrop">;
+  keypair?: Keypair;
+}
+
+async function defaultSleep(ms: number): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fundViaFriendbot(
+  server: Pick<rpc.Server, "requestAirdrop">,
+  address: string,
+): Promise<void> {
   try {
     await server.requestAirdrop(address);
     return;
@@ -187,8 +206,37 @@ async function fundViaFriendbot(server: rpc.Server, address: string): Promise<vo
   }
 }
 
-export async function ensureRelayerFunded(config: PublicNetworkConfig = getPublicConfig()): Promise<string> {
-  const kp = getRelayerKeypair();
+async function waitForFundedAccount(
+  server: Pick<rpc.Server, "getAccount">,
+  address: string,
+  maxAttempts: number,
+  retryDelayMs: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
+  const attempts = Math.max(1, Math.floor(maxAttempts));
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await server.getAccount(address);
+      return;
+    } catch (err) {
+      lastError = err;
+      if (attempt < attempts) {
+        await sleep(retryDelayMs);
+      }
+    }
+  }
+  const reason = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(
+    `Relayer account ${address} was funded via Friendbot, but RPC did not observe it after ${attempts} attempts: ${reason}`,
+  );
+}
+
+export async function ensureRelayerFunded(
+  config: PublicNetworkConfig = getPublicConfig(),
+  options: EnsureRelayerFundedOptions = {},
+): Promise<string> {
+  const kp = options.keypair ?? getRelayerKeypair();
   const address = kp.publicKey();
   const state = getRelayerState();
   state.fundedAddresses ??= new Set();
@@ -203,15 +251,20 @@ export async function ensureRelayerFunded(config: PublicNetworkConfig = getPubli
     return existing;
   }
 
+  const createServer = options.createServer ?? ((rpcUrl: string) => new rpc.Server(rpcUrl));
+  const maxAttempts = options.maxAttempts ?? DEFAULT_FUND_POLL_ATTEMPTS;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_FUND_POLL_DELAY_MS;
+  const sleep = options.sleep ?? defaultSleep;
+
   const promise = (async () => {
-    const server = new rpc.Server(config.rpcUrl);
+    const server = createServer(config.rpcUrl);
     try {
       await server.getAccount(address);
       state.fundedAddresses!.add(address);
       return kp.secret();
     } catch {
       await fundViaFriendbot(server, address);
-      await server.getAccount(address);
+      await waitForFundedAccount(server, address, maxAttempts, retryDelayMs, sleep);
       state.fundedAddresses!.add(address);
       return kp.secret();
     } finally {
@@ -408,6 +461,74 @@ function parseAccountId(raw: unknown): string {
   return raw;
 }
 
+function validateMasterAuthEntries(
+  entries: xdr.SorobanAuthorizationEntry[],
+  accountId: string,
+  method: MasterAuthMethod,
+  contextLabel: string,
+): void {
+  if (entries.length === 0) {
+    throw new RelayerInputError(
+      `${contextLabel}: expected at least one SorobanAuthorizationEntry for ${accountId}.${method}.`,
+    );
+  }
+
+  for (let idx = 0; idx < entries.length; idx += 1) {
+    const entry = entries[idx]!;
+    if (entry.credentials.type === "sorobanCredentialsSourceAccount") {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] uses sorobanCredentialsSourceAccount, which is forbidden on the relayer.`,
+      );
+    }
+
+    let info: ReturnType<typeof inspectAuthEntry>;
+    try {
+      info = inspectAuthEntry(entry);
+    } catch {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] has unsupported Soroban authorization credentials.`,
+      );
+    }
+
+    if (info.credentialType === "sourceAccount") {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] uses sourceAccount credentials, which is forbidden on the relayer.`,
+      );
+    }
+
+    if (
+      info.address !== accountId ||
+      info.signers.some((signer) => signer.address !== accountId)
+    ) {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] authorizes ${info.address ?? "unknown"} instead of target account ${accountId}.`,
+      );
+    }
+
+    const rootInvocation = entry.rootInvocation;
+    if (rootInvocation.function.type !== "sorobanAuthorizedFunctionTypeContractFn") {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] rootInvocation must be a contract function call.`,
+      );
+    }
+
+    const contractFn = rootInvocation.function.contractFn;
+    const targetAddress = Address.fromScAddress(contractFn.contractAddress).toString();
+    const targetFn = contractFn.functionName.toString();
+    if (targetAddress !== accountId || targetFn !== method) {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] rootInvocation (${targetAddress}.${targetFn}) does not match ${accountId}.${method}.`,
+      );
+    }
+
+    if (rootInvocation.subInvocations.length > 0) {
+      throw new RelayerInputError(
+        `${contextLabel}[${idx}] contains unexpected subInvocations (${rootInvocation.subInvocations.length}) for master method ${method}.`,
+      );
+    }
+  }
+}
+
 function errorResponse(err: unknown): Response {
   if (err instanceof RelayerInputError) {
     return Response.json(
@@ -546,12 +667,7 @@ export async function handleRelayerAction(
       }
 
       const recordedAuth = simRecord.result?.auth ?? [];
-      const hasAccountAuth = recordedAuth.some((entry) => inspectAuthEntry(entry).address === accountId);
-      if (!hasAccountAuth) {
-        throw new RelayerInputError(
-          `${method}() simulation recorded no authorization entry for BellGuard account ${accountId}.`,
-        );
-      }
+      validateMasterAuthEntries(recordedAuth, accountId, method, "prepare-auth");
 
       const invokeOp = recordTx.operations[0];
       if (!invokeOp || invokeOp.type !== "invokeHostFunction") {
@@ -585,6 +701,8 @@ export async function handleRelayerAction(
           throw new RelayerInputError(`signedAuthEntriesXdr[${idx}] is not valid SorobanAuthorizationEntry XDR.`);
         }
       });
+
+      validateMasterAuthEntries(signedAuthEntries, accountId, method, "signedAuthEntriesXdr");
 
       let invokeFunc: xdr.HostFunction;
       if (body.args !== undefined || method === "freeze" || method === "unfreeze") {

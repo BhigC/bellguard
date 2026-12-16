@@ -270,6 +270,98 @@ describe("POST /api/agent/run", () => {
     });
   });
 
+  it("rejects sorobanCredentialsSourceAccount, foreign-address, and empty recorded auth in self-escalation-add-agent before feePayer signing", async () => {
+    const makeInvocation = () =>
+      new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(accountId).toScAddress(),
+            functionName: "add_agent",
+            args: [],
+          }),
+        ),
+        subInvocations: [],
+      });
+
+    const sourceAccountEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: makeInvocation(),
+    });
+
+    const foreignAddressEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(feePayerKeypair.publicKey()).toScAddress(),
+          nonce: 12n,
+          signatureExpirationLedger: 0,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: makeInvocation(),
+    });
+
+    const cases: Array<{ label: string; auth: xdr.SorobanAuthorizationEntry[]; match: RegExp }> = [
+      {
+        label: "sourceAccount entry",
+        auth: [sourceAccountEntry],
+        match: /sorobanCredentialsSourceAccount/i,
+      },
+      {
+        label: "foreign address entry",
+        auth: [foreignAddressEntry],
+        match: /unexpected address/i,
+      },
+      {
+        label: "empty auth entries",
+        auth: [],
+        match: /no authorization entries/i,
+      },
+    ];
+
+    for (const tc of cases) {
+      const client = new BellGuardClient({ accountId });
+      const mockServer = client.server as unknown as {
+        getAccount: ReturnType<typeof vi.fn>;
+        simulateTransaction: ReturnType<typeof vi.fn>;
+        sendTransaction: ReturnType<typeof vi.fn>;
+      };
+      mockServer.getAccount = vi
+        .fn()
+        .mockResolvedValue(new Account(feePayerKeypair.publicKey(), "100"));
+      mockServer.simulateTransaction = vi.fn().mockResolvedValueOnce({
+        id: "sim-record",
+        latestLedger: 6_270_100,
+        result: { auth: tc.auth },
+      });
+      mockServer.sendTransaction = vi.fn();
+
+      const res = await handleAgentRunRequest(
+        {
+          mode: "scenario",
+          scenario: "self-escalation-add-agent",
+          accountId,
+          agentSecretKey: agentKeypair.secret(),
+        },
+        {
+          createClient: () => client,
+          ensureFeePayerSecret: async () => feePayerKeypair.secret(),
+        },
+      );
+
+      expect(res.status, tc.label).toBe(200);
+      const body = (await res.json()) as {
+        allowed: boolean;
+        txHash: string | null;
+        errorSummary: string | null;
+      };
+      expect(body.allowed, tc.label).toBe(false);
+      expect(body.txHash, tc.label).toBeNull();
+      expect(body.errorSummary ?? "", tc.label).toMatch(tc.match);
+      expect(mockServer.simulateTransaction, tc.label).toHaveBeenCalledTimes(1);
+      expect(mockServer.sendTransaction, tc.label).not.toHaveBeenCalled();
+    }
+  });
+
   it("runs BYOK LLM tool-calling loop and routes transfer_tokens through BellGuard policy check", async () => {
     const client = new BellGuardClient({ accountId });
     const attacker = Keypair.random().publicKey();

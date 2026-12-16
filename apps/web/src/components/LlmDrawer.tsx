@@ -179,7 +179,9 @@ export function LlmDrawer({
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={provider === "gemini" ? "AIza..." : "sk-..."}
+                  placeholder={
+                    provider === "gemini" ? "Paste Gemini API key" : "Paste OpenAI API key"
+                  }
                   className="form-input mono"
                   autoComplete="off"
                 />

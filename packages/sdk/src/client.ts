@@ -293,13 +293,23 @@ export class BellGuardClient {
     const validUntilLedger = simRecord.latestLedger + (opts.validUntilLedgers ?? 100);
     let signedCount = 0;
 
-    const signedAuth = recordedAuth.map((entry) => {
-      const info = inspectAuthEntry(entry);
-      if (info.address === opts.accountId) {
-        signedCount += 1;
-        return opts.signEntry(entry, validUntilLedger);
+    const signedAuth = recordedAuth.map((entry, idx) => {
+      if (entry.credentials.type === "sorobanCredentialsSourceAccount") {
+        throw new Error(
+          `${opts.method}() simulation recorded unexpected sorobanCredentialsSourceAccount authorization entry at index ${idx}.`,
+        );
       }
-      return entry;
+      const info = inspectAuthEntry(entry);
+      if (
+        info.address !== opts.accountId ||
+        info.signers.some((signer) => signer.address !== opts.accountId)
+      ) {
+        throw new Error(
+          `${opts.method}() simulation recorded authorization entry at index ${idx} for unexpected address ${info.address ?? "unknown"} (expected ${opts.accountId}).`,
+        );
+      }
+      signedCount += 1;
+      return opts.signEntry(entry, validUntilLedger);
     });
 
     if (signedCount === 0) {
