@@ -481,4 +481,89 @@ describe("POST /api/agent/run", () => {
     expect(JSON.stringify(body)).not.toContain("AIzaSy-secret-gemini-key");
     expect(JSON.stringify(body)).not.toContain(agentKeypair.secret());
   });
+
+  it("returns a structured tool error for malformed 'null' OpenAI tool arguments and passes AbortSignal timeout", async () => {
+    const client = new BellGuardClient({ accountId });
+
+    const llmFetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_null",
+                      type: "function",
+                      function: {
+                        name: "transfer_tokens",
+                        arguments: "null",
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: "Tool call failed due to malformed arguments.",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const res = await handleAgentRunRequest(
+      {
+        mode: "llm",
+        provider: "openai",
+        apiKey: "sk-test-timeout-check",
+        accountId,
+        agentSecretKey: agentKeypair.secret(),
+        prompt: "Test malformed arguments",
+      },
+      {
+        createClient: () => client,
+        ensureFeePayerSecret: async () => feePayerKeypair.secret(),
+        llmFetch,
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(llmFetch).toHaveBeenCalled();
+    const firstInit = llmFetch.mock.calls[0]?.[1];
+    expect(firstInit?.signal).toBeInstanceOf(AbortSignal);
+
+    const body = (await res.json()) as {
+      reply: string;
+      toolCalls: Array<{
+        tool: string;
+        allowed: boolean;
+        errorName: string | null;
+        errorSummary: string | null;
+      }>;
+    };
+    expect(body.toolCalls).toHaveLength(1);
+    expect(body.toolCalls[0]).toMatchObject({
+      tool: "transfer_tokens",
+      allowed: false,
+      errorName: "InvalidToolArguments",
+    });
+    expect(body.toolCalls[0]?.errorSummary).toContain("JSON object");
+  });
 });

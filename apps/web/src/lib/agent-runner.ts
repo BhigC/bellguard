@@ -502,6 +502,26 @@ function redactSecrets(text: string, apiKey: string): string {
   return apiKey ? sanitized.split(apiKey).join("[REDACTED_API_KEY]") : sanitized;
 }
 
+const LLM_FETCH_TIMEOUT_MS = 25_000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function invalidToolArgsOutcome(toolName: string, summary: string): AgentToolExecution {
+  return {
+    tool: toolName === "pay_mpp_endpoint" ? "pay_mpp_endpoint" : "transfer_tokens",
+    args: {},
+    allowed: false,
+    txHash: null,
+    explorerUrl: null,
+    errorCode: null,
+    errorName: "InvalidToolArguments",
+    errorSummary: summary,
+    data: null,
+  };
+}
+
 async function runOpenAiLoop(opts: {
   apiKey: string;
   model: string;
@@ -528,6 +548,7 @@ async function runOpenAiLoop(opts: {
         tools: OPENAI_TOOLS,
         tool_choice: "auto",
       }),
+      signal: AbortSignal.timeout(LLM_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -569,13 +590,21 @@ async function runOpenAiLoop(opts: {
     });
 
     for (const call of calls) {
-      let parsedArgs: Record<string, unknown> = {};
+      let parsedArgs: unknown;
+      let parseError: string | null = null;
       try {
-        parsedArgs = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+        parsedArgs = JSON.parse(call.function.arguments || "{}");
       } catch {
-        parsedArgs = {};
+        parseError = "Tool arguments must be valid JSON.";
       }
-      const outcome = await opts.executeTool(call.function.name, parsedArgs);
+
+      if (!parseError && !isPlainObject(parsedArgs)) {
+        parseError = "Tool arguments must be a JSON object.";
+      }
+
+      const outcome = parseError
+        ? invalidToolArgsOutcome(call.function.name, parseError)
+        : await opts.executeTool(call.function.name, parsedArgs as Record<string, unknown>);
       toolCalls.push(outcome);
       messages.push({
         role: "tool",
@@ -616,6 +645,7 @@ async function runGeminiLoop(opts: {
         contents,
         tools: GEMINI_TOOLS,
       }),
+      signal: AbortSignal.timeout(LLM_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -653,7 +683,10 @@ async function runGeminiLoop(opts: {
     const responseParts: Array<Record<string, unknown>> = [];
     for (const part of fnCalls) {
       const fc = part.functionCall!;
-      const outcome = await opts.executeTool(fc.name, fc.args ?? {});
+      const rawArgs = fc.args === undefined ? {} : fc.args;
+      const outcome = isPlainObject(rawArgs)
+        ? await opts.executeTool(fc.name, rawArgs)
+        : invalidToolArgsOutcome(fc.name, "Tool arguments must be a JSON object.");
       toolCalls.push(outcome);
       responseParts.push({
         functionResponse: {

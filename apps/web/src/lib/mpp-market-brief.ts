@@ -209,16 +209,20 @@ export async function handleMarketBriefRequest(
     );
   }
 
+  let presentedHash = "";
+  let reservedPresentedHash = false;
+
   try {
     const { challenge } = credential;
     if (challenge.method !== "stellar" || challenge.intent !== "charge") {
       throw new Error('Challenge must specify method="stellar" and intent="charge".');
     }
-    if (challenge.expires) {
-      const expiresMs = Date.parse(challenge.expires);
-      if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-        throw new Error("Payment challenge has expired.");
-      }
+    if (!challenge.expires) {
+      throw new Error("Payment challenge must include an expires timestamp.");
+    }
+    const expiresMs = Date.parse(challenge.expires);
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      throw new Error("Payment challenge has expired.");
     }
 
     const challengeReq = ChargeMethods.charge.schema.request.parse(challenge.request);
@@ -248,11 +252,13 @@ export async function handleMarketBriefRequest(
     if (!/^[0-9a-f]{64}$/i.test(payload.hash)) {
       throw new Error("Invalid 64-character hexadecimal transaction hash.");
     }
-    const presentedHash = payload.hash.toLowerCase();
+    presentedHash = payload.hash.toLowerCase();
 
     if (usedHashes.has(presentedHash)) {
       throw new Error("Payment transaction hash already used (replay rejected).");
     }
+    usedHashes.add(presentedHash);
+    reservedPresentedHash = true;
 
     const txRes = await getTransaction(presentedHash);
     if (txRes.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
@@ -267,7 +273,7 @@ export async function handleMarketBriefRequest(
 
     const innerTx = extractInnerTransaction(envelopeXdr, networkPassphrase);
     const canonicalInnerHash = bytesToHex(Uint8Array.from(innerTx.hash())).toLowerCase();
-    if (usedHashes.has(canonicalInnerHash)) {
+    if (canonicalInnerHash !== presentedHash && usedHashes.has(canonicalInnerHash)) {
       throw new Error("Inner payment transaction hash already used (replay rejected).");
     }
 
@@ -324,6 +330,7 @@ export async function handleMarketBriefRequest(
 
     usedHashes.add(presentedHash);
     usedHashes.add(canonicalInnerHash);
+    reservedPresentedHash = false;
 
     const timestamp = new Date().toISOString();
     const receipt = Receipt.from({
@@ -376,6 +383,9 @@ export async function handleMarketBriefRequest(
       },
     );
   } catch (err) {
+    if (reservedPresentedHash && presentedHash) {
+      usedHashes.delete(presentedHash);
+    }
     return paymentRequiredResponse(
       err instanceof Error ? err.message : "Payment verification failed.",
       busdId,

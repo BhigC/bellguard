@@ -397,4 +397,111 @@ describe("GET /api/mpp/market-brief", () => {
 
     expect(res.status).toBe(402);
   });
+
+  it("rejects credentials whose challenge is missing an expires timestamp with 402", async () => {
+    const challengeWithoutExpires = Challenge.fromMethod(ChargeMethods.charge, {
+      id: "bg_ch_no_expiry",
+      realm: "bellguard.testnet",
+      request: {
+        amount: "5000000",
+        currency: TESTNET_BUSD_ID,
+        recipient: merchantAddress,
+        methodDetails: { network: STELLAR_TESTNET },
+      },
+    });
+
+    const { envelopeXdr, txHash } = buildTransferEnvelope({
+      tokenId: TESTNET_BUSD_ID,
+      from: smartAccountId,
+      to: merchantAddress,
+      amount: 5_000_000n,
+    });
+
+    const credential = Credential.from({
+      challenge: challengeWithoutExpires,
+      source: `did:pkh:${STELLAR_TESTNET}:${smartAccountId}`,
+      payload: {
+        type: "hash",
+        hash: txHash,
+      },
+    });
+
+    const getTransaction = vi.fn().mockResolvedValue({
+      status: rpc.Api.GetTransactionStatus.SUCCESS,
+      txHash,
+      ledger: 6_270_504,
+      envelopeXdr,
+    });
+
+    const res = await handleMarketBriefRequest(
+      new Request("http://localhost:3000/api/mpp/market-brief", {
+        headers: { Authorization: Credential.serialize(credential) },
+      }),
+      { getTransaction, usedHashes: new Set<string>() },
+    );
+
+    expect(res.status).toBe(402);
+    expect(getTransaction).not.toHaveBeenCalled();
+    const body = (await res.json()) as { error: string };
+    expect(body.error.toLowerCase()).toContain("expires");
+  });
+
+  it("prevents concurrent double-redemption TOCTOU race for the same valid txHash", async () => {
+    const challengeRes1 = await GET(new Request("http://localhost:3000/api/mpp/market-brief"));
+    const challenge1 = Challenge.fromResponse(challengeRes1);
+    const challengeRes2 = await GET(new Request("http://localhost:3000/api/mpp/market-brief"));
+    const challenge2 = Challenge.fromResponse(challengeRes2);
+
+    const { envelopeXdr, txHash } = buildTransferEnvelope({
+      tokenId: TESTNET_BUSD_ID,
+      from: smartAccountId,
+      to: merchantAddress,
+      amount: 5_000_000n,
+    });
+
+    const cred1 = Credential.from({
+      challenge: challenge1,
+      source: `did:pkh:${STELLAR_TESTNET}:${smartAccountId}`,
+      payload: { type: "hash", hash: txHash },
+    });
+    const cred2 = Credential.from({
+      challenge: challenge2,
+      source: `did:pkh:${STELLAR_TESTNET}:${smartAccountId}`,
+      payload: { type: "hash", hash: txHash },
+    });
+
+    let releaseRpc!: () => void;
+    const rpcGate = new Promise<void>((resolve) => {
+      releaseRpc = resolve;
+    });
+    const getTransaction = vi.fn(async () => {
+      await rpcGate;
+      return {
+        status: rpc.Api.GetTransactionStatus.SUCCESS,
+        txHash,
+        ledger: 6_270_505,
+        envelopeXdr,
+      };
+    });
+    const usedHashes = new Set<string>();
+
+    const p1 = handleMarketBriefRequest(
+      new Request("http://localhost:3000/api/mpp/market-brief", {
+        headers: { Authorization: Credential.serialize(cred1) },
+      }),
+      { getTransaction, usedHashes },
+    );
+    const p2 = handleMarketBriefRequest(
+      new Request("http://localhost:3000/api/mpp/market-brief", {
+        headers: { Authorization: Credential.serialize(cred2) },
+      }),
+      { getTransaction, usedHashes },
+    );
+
+    releaseRpc();
+    const [res1, res2] = await Promise.all([p1, p2]);
+    const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 402]);
+    expect(getTransaction).toHaveBeenCalledTimes(1);
+  });
 });
