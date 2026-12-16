@@ -3,6 +3,7 @@ import {
   BellGuardRpcError,
   agentPolicyToScVal,
   decodeContractError,
+  decodeSimulationError,
   fetchWithMppBellGuard,
   signAuthEntryAsAgent,
   submitAndPollTransaction,
@@ -241,11 +242,11 @@ async function runSelfEscalationScenario(opts: {
 
     const simRecord = await opts.client.server.simulateTransaction(recordTx);
     if (rpc.Api.isSimulationError(simRecord)) {
-      const decoded = decodeContractError(simRecord.error);
+      const { decoded, rawError } = decodeSimulationError(simRecord);
       throw new BellGuardRpcError(
         `add_agent() record simulation failed: ${decoded.name}`,
         decoded,
-        simRecord.error,
+        rawError,
       );
     }
 
@@ -284,11 +285,11 @@ async function runSelfEscalationScenario(opts: {
 
     const simEnforce = await opts.client.server.simulateTransaction(enforceTx);
     if (rpc.Api.isSimulationError(simEnforce)) {
-      const decoded = decodeContractError(simEnforce.error);
+      const { decoded, rawError } = decodeSimulationError(simEnforce);
       throw new BellGuardRpcError(
         `add_agent() rejected under AuthSignature::Agent: ${decoded.name}`,
         decoded,
-        simEnforce.error,
+        rawError,
       );
     }
 

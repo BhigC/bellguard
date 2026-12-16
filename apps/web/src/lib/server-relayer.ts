@@ -7,6 +7,7 @@ import {
   TESTNET_DEPLOYMENTS,
   agentPolicyToScVal,
   decodeContractError,
+  decodeSimulationError,
   hexToBytes,
   submitAndPollTransaction,
 } from "@bellguard/sdk";
@@ -536,11 +537,11 @@ export async function handleRelayerAction(
 
       const simRecord = await client.server.simulateTransaction(recordTx);
       if (rpc.Api.isSimulationError(simRecord)) {
-        const decoded = decodeContractError(simRecord.error);
+        const { decoded, rawError } = decodeSimulationError(simRecord);
         throw new BellGuardRpcError(
           `${method}() record simulation failed: ${decoded.name}`,
           decoded,
-          simRecord.error,
+          rawError,
         );
       }
 
@@ -631,11 +632,11 @@ export async function handleRelayerAction(
 
       const simEnforce = await client.server.simulateTransaction(enforceTx);
       if (rpc.Api.isSimulationError(simEnforce)) {
-        const decoded = decodeContractError(simEnforce.error);
+        const { decoded, rawError } = decodeSimulationError(simEnforce);
         throw new BellGuardRpcError(
           `${method}() rejected during auth enforcement: ${decoded.name}${decoded.code !== null ? ` (#${decoded.code})` : ""} — ${decoded.summary}`,
           decoded,
-          simEnforce.error,
+          rawError,
         );
       }
 

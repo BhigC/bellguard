@@ -6,6 +6,7 @@ import {
   BellGuardRpcError,
   TESTNET_BUSD_ID,
   decodeContractError,
+  decodeSimulationError,
   pollTransaction,
 } from "../index.js";
 
@@ -231,6 +232,88 @@ describe("RPC Poller & Contract Error Decoder", () => {
         name: "BudgetExceededLimit",
       },
       rawError: "Error(Budget, ExceededLimit)",
+    });
+  });
+
+  it("recovers __check_auth Error(Contract, #11) from diagnostic events when Soroban wraps simulation error as Error(Auth, InvalidAction)", async () => {
+    const wrapped = decodeSimulationError({
+      error: "HostError: Error(Auth, InvalidAction)",
+      events: [
+        makeDiagnosticErrorEvent(xdr.ScError.sceContract(11), true),
+        makeDiagnosticErrorEvent(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction), true),
+      ],
+    });
+    expect(wrapped.decoded).toEqual({
+      code: 11,
+      name: "PerTxLimitExceeded",
+      summary: BELLGUARD_ERRORS[11]!.summary,
+    });
+    expect(wrapped.rawError).toContain("Error(Contract, #11)");
+
+    const accountId = StrKey.encodeContract(new Uint8Array(32).fill(9));
+    const feePayer = Keypair.random();
+    const agentKeypair = Keypair.random();
+    const merchant = Keypair.random().publicKey();
+
+    const unsignedAuth = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(accountId).toScAddress(),
+          nonce: 2n,
+          signatureExpirationLedger: 0,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: new Address(TESTNET_BUSD_ID).toScAddress(),
+            functionName: "transfer",
+            args: [],
+          }),
+        ),
+        subInvocations: [],
+      }),
+    });
+
+    const client = new BellGuardClient({ accountId });
+    const mockServer = client.server as unknown as {
+      getAccount: ReturnType<typeof vi.fn>;
+      simulateTransaction: ReturnType<typeof vi.fn>;
+    };
+    mockServer.getAccount = vi
+      .fn()
+      .mockResolvedValue(new Account(feePayer.publicKey(), "100"));
+    mockServer.simulateTransaction = vi
+      .fn()
+      .mockResolvedValueOnce({
+        id: "sim-record",
+        latestLedger: 6_270_000,
+        result: { auth: [unsignedAuth] },
+      })
+      .mockResolvedValueOnce({
+        id: "sim-enforce",
+        latestLedger: 6_270_000,
+        error: "HostError: Error(Auth, InvalidAction)",
+        events: [
+          makeDiagnosticErrorEvent(xdr.ScError.sceContract(11), true),
+          makeDiagnosticErrorEvent(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction), true),
+        ],
+      });
+
+    await expect(
+      client.agentTransfer({
+        to: merchant,
+        amount: 500_0000000n,
+        agentKeypair,
+        feePayerSecret: feePayer.secret(),
+      }),
+    ).rejects.toMatchObject({
+      name: "BellGuardRpcError",
+      decoded: {
+        code: 11,
+        name: "PerTxLimitExceeded",
+      },
     });
   });
 });

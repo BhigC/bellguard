@@ -87,6 +87,20 @@ function formatScError(error: xdr.ScError): string {
   return `Error(${domain}, ${code})`;
 }
 
+function collectErrorCandidates(val: xdr.ScVal, out: xdr.ScError[]): void {
+  if (val.type === "scvError") {
+    out.push(val.error);
+    return;
+  }
+  if (val.type === "scvVec" && Array.isArray(val.vec)) {
+    for (const item of val.vec) {
+      if (item.type === "scvError") {
+        out.push(item.error);
+      }
+    }
+  }
+}
+
 function extractErrorFromDiagnosticEvents(events?: xdr.DiagnosticEvent[]): string | null {
   if (!events?.length) {
     return null;
@@ -99,13 +113,14 @@ function extractErrorFromDiagnosticEvents(events?: xdr.DiagnosticEvent[]): strin
         continue;
       }
       const { topics, data } = ev.body.v0;
-      const candidates = [...topics, data];
-      for (const candidate of candidates) {
-        if (candidate.type !== "scvError") {
-          continue;
-        }
-        const formatted = formatScError(candidate.error);
-        if (candidate.error.type === "sceContract") {
+      const errors: xdr.ScError[] = [];
+      for (const topic of topics) {
+        collectErrorCandidates(topic, errors);
+      }
+      collectErrorCandidates(data, errors);
+      for (const err of errors) {
+        const formatted = formatScError(err);
+        if (err.type === "sceContract") {
           return formatted;
         }
         fallbackError ??= formatted;
@@ -115,6 +130,32 @@ function extractErrorFromDiagnosticEvents(events?: xdr.DiagnosticEvent[]): strin
     }
   }
   return fallbackError;
+}
+
+/**
+ * Decodes a failed `simulateTransaction` response, inspecting diagnostic `events`
+ * to recover custom-account `__check_auth` `Error(Contract, #N)` codes wrapped by
+ * Soroban host `Error(Auth, InvalidAction)`.
+ */
+export function decodeSimulationError(sim: {
+  error: string;
+  events?: xdr.DiagnosticEvent[];
+}): { decoded: DecodedError; rawError: string } {
+  const fromMessage = decodeContractError(sim.error);
+  if (fromMessage.code !== null) {
+    return { decoded: fromMessage, rawError: sim.error };
+  }
+  const fromDiag = extractErrorFromDiagnosticEvents(sim.events);
+  if (fromDiag) {
+    const diagDecoded = decodeContractError(fromDiag);
+    if (diagDecoded.code !== null || fromMessage.name === "UnknownError") {
+      return {
+        decoded: diagDecoded,
+        rawError: `${sim.error} (${fromDiag})`,
+      };
+    }
+  }
+  return { decoded: fromMessage, rawError: sim.error };
 }
 
 function extractFailedTransactionError(res: rpc.Api.GetFailedTransactionResponse): string {

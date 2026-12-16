@@ -30,7 +30,7 @@ import type { AgentPolicyInput } from "./presets.js";
 import {
   BellGuardRpcError,
   type PollTransactionOptions,
-  decodeContractError,
+  decodeSimulationError,
   submitAndPollTransaction,
 } from "./rpc.js";
 
@@ -241,11 +241,11 @@ export class BellGuardClient {
 
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
-      const decoded = decodeContractError(sim.error);
+      const { decoded, rawError } = decodeSimulationError(sim);
       throw new BellGuardRpcError(
         `${method}() simulation failed: ${decoded.name}`,
         decoded,
-        sim.error,
+        rawError,
       );
     }
     if (!sim.result?.retval) {
@@ -281,11 +281,11 @@ export class BellGuardClient {
 
     const simRecord = await this.server.simulateTransaction(recordTx);
     if (rpc.Api.isSimulationError(simRecord)) {
-      const decoded = decodeContractError(simRecord.error);
+      const { decoded, rawError } = decodeSimulationError(simRecord);
       throw new BellGuardRpcError(
         `${opts.method}() record simulation failed: ${decoded.name}`,
         decoded,
-        simRecord.error,
+        rawError,
       );
     }
 
@@ -357,11 +357,11 @@ export class BellGuardClient {
 
     const simEnforce = await this.server.simulateTransaction(enforceTx);
     if (rpc.Api.isSimulationError(simEnforce)) {
-      const decoded = decodeContractError(simEnforce.error);
+      const { decoded, rawError } = decodeSimulationError(simEnforce);
       throw new BellGuardRpcError(
         `${opts.method}() rejected during auth enforcement: ${decoded.name}${decoded.code !== null ? ` (#${decoded.code})` : ""} — ${decoded.summary}`,
         decoded,
-        simEnforce.error,
+        rawError,
       );
     }
 
