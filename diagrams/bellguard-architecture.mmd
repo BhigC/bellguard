@@ -1,0 +1,25 @@
+graph TD
+  Owner["Owner Browser Keystore<br/>FIPS 204 ML-DSA-65 (1952B pk / 3309B sig)"]
+  Relayer["Next.js Fee-Payer Relayer<br/>/api/relayer (gas only, zero master keys)"]
+  Factory["bellguard-factory<br/>deploy_account(salt, sha256_pk)"]
+  Account["bellguard-account<br/>CustomAccountInterface (__check_auth)"]
+  PQ["Protocol 30 Host<br/>ml_dsa_65_verify + sha256(pk)"]
+  Policy["6-Rule Agent Policy Engine<br/>per-tx, 24h window, allowlists, expiry, freeze"]
+  Status["get_pq_status()<br/>ML_DSA_65 | classical_admin: false"]
+  Agent["Delegated AI Agent<br/>Ed25519 key (32B pk / 64B sig)"]
+  MPP["@stellar/mpp Paid API<br/>/api/mpp/market-brief (HTTP 402)"]
+  BUSD["bellguard-usd (SEP-41)<br/>7-decimal Testnet bUSD"]
+
+  Owner -->|"1. sha256(pk) (32B)"| Relayer
+  Relayer -->|"deploy_v2"| Factory
+  Factory -->|"atomic __constructor"| Account
+  Owner -->|"2. ML-DSA-65 admin auth<br/>add_agent / revoke / freeze"| Relayer
+  Relayer -->|"submit signed auth"| Account
+  Account -->|"Master path"| PQ
+  Account -->|"Agent path"| Policy
+  Account -.->|"read-only"| Status
+  Agent -->|"3. HTTP 402 request"| MPP
+  MPP -->|"402 Payment challenge (0.50 bUSD)"| Agent
+  Agent -->|"4. Ed25519 transfer auth"| BUSD
+  BUSD -->|"from.require_auth()"| Account
+  MPP -->|"5. Soroban RPC tx verify"| BUSD
