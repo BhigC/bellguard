@@ -15,8 +15,12 @@ jobs:
         with:
           targets: wasm32v1-none
       - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli 30.0.1
+        run: |
+          curl -fsSL https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin stellar
+          stellar --version
       - name: Build bellguard-account WASM
-        run: cargo build -p bellguard-account --target wasm32v1-none --release
+        run: stellar contract build --package bellguard-account
       - name: Run contract tests
         run: cargo test --workspace
 
